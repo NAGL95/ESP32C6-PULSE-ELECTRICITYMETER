@@ -1,0 +1,22 @@
+version: 5
+homeassistant:
+  enabled: true
+advanced:
+  network_key:
+  pan_id:
+  ext_pan_id:
+  log_level:
+  channel:
+mqtt:
+  server:
+  user:
+  password:
+frontend:
+  enabled: true
+  port: 8099
+devices:
+serial:
+external_converters:
+  - electricity-meter.js
+ota:
+  zigbee_ota_override_index_location: local_ota_index.json
