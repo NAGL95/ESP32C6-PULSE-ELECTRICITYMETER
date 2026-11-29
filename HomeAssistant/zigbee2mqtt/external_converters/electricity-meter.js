@@ -1,4 +1,5 @@
 import * as exposes from 'zigbee-herdsman-converters/lib/exposes';
+import * as reporting from 'zigbee-herdsman-converters/lib/reporting';
 
 const e = exposes.presets;
 const ea = exposes.access;
@@ -47,9 +48,7 @@ const fzLocal = {
     },
 };
 
-// Пишем presentValue напрямую на нужный физический endpoint через meta.device,
-// в обход автоматического механизма multiEndpoint у Z2M (он и давал задвоение
-// имён вида "energy_day_set_energy_day_set"). Так однозначно и предсказуемо.
+// Пишем presentValue напрямую на нужный физический endpoint через meta.device
 async function writeAnalogOutput(meta, epNumber, value) {
     const endpoint = meta.device.getEndpoint(epNumber);
     await endpoint.write('genAnalogOutput', { presentValue: value });
@@ -134,7 +133,6 @@ export default {
         tzLocal.energy_night_set,
     ],
     exposes: [
-        // Read-only: без .withEndpoint() — иначе Z2M задваивает имя свойства
         e.numeric('power', ea.STATE).withUnit('W')
             .withDescription('Instantaneous Power (измеряется, вручную не задаётся)'),
         e.numeric('energy_day', ea.STATE).withUnit('kWh')
@@ -142,7 +140,6 @@ export default {
         e.numeric('energy_night', ea.STATE).withUnit('kWh')
             .withDescription('Night Tariff Energy'),
 
-        // Write: часы и границы тарифов (формат ЧЧ:ММ)
         e.text('clock_hm', ea.STATE_SET)
             .withDescription('Set clock (format HH:MM)'),
         e.text('day_start', ea.STATE_SET)
@@ -152,10 +149,42 @@ export default {
         e.numeric('imp_const', ea.STATE_SET)
             .withDescription('Meter constant (impulses per kWh)'),
 
-        // Write-only: калибровка накопленной энергии
         e.numeric('energy_day_set', ea.STATE_SET).withUnit('kWh')
             .withDescription('Calibrate day tariff energy counter (kWh)'),
         e.numeric('energy_night_set', ea.STATE_SET).withUnit('kWh')
             .withDescription('Calibrate night tariff energy counter (kWh)'),
     ],
+
+    // Ключевая часть: без этой функции Z2M никогда не настроит bind + attribute
+    // reporting автоматически, и устройство не будет САМО слать отчёты координатору,
+    // даже если presentValue меняется (ручное чтение Read при этом работает всегда,
+    // т.к. не зависит от binding).
+    configure: async (device, coordinatorEndpoint, logger) => {
+        const epPower = device.getEndpoint(EP.power);
+        const epDay = device.getEndpoint(EP.energyDay);
+        const epNight = device.getEndpoint(EP.energyNight);
+
+        await reporting.bind(epPower, coordinatorEndpoint, ['genAnalogInput']);
+        await reporting.bind(epDay, coordinatorEndpoint, ['genAnalogInput']);
+        await reporting.bind(epNight, coordinatorEndpoint, ['genAnalogInput']);
+
+        await epPower.configureReporting('genAnalogInput', [{
+            attribute: 'presentValue',
+            minimumReportInterval: 1,
+            maximumReportInterval: 60,
+            reportableChange: 1,
+        }]);
+        await epDay.configureReporting('genAnalogInput', [{
+            attribute: 'presentValue',
+            minimumReportInterval: 5,
+            maximumReportInterval: 300,
+            reportableChange: 0.001,
+        }]);
+        await epNight.configureReporting('genAnalogInput', [{
+            attribute: 'presentValue',
+            minimumReportInterval: 5,
+            maximumReportInterval: 300,
+            reportableChange: 0.001,
+        }]);
+    },
 };
